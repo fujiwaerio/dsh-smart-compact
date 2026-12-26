@@ -1,5 +1,7 @@
 # dsh-smart-compact
 
+[![Windows CI](https://github.com/fujiwaerio/dsh-smart-compact/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fujiwaerio/dsh-smart-compact/actions/workflows/ci.yml) · [下载预览版](https://github.com/fujiwaerio/dsh-smart-compact/releases) · [GitHub Packages](https://github.com/fujiwaerio/dsh-smart-compact/packages)
+
 把过长的 DeepSeek Harness 会话分段摘要，写成 DSH 原生检查点，然后继续使用同一个会话。可以单独选摘要模型和思考强度，主模型、Goal、Todo 和原始事件仍由 DSH 管理。
 
 **0.3.0-pre.1** 面向 Windows、Node.js 24、DSH CLI **0.3.0-rc.4**。重点验证 Web 和 dsh-ops 0.5.11 的 `ops-ptc`，同时覆盖 Headless、ACP、SDK、SDK Minimal。其他 DSH 版本和 Electron Desktop 未列入本次支持范围。详见[验证范围](docs/COMPATIBILITY.md)。
@@ -28,6 +30,19 @@ node $tool status --profile $profiles
 安装器在选中的配置内登记本地依赖和 bundle，写入 `.smart-compact/vendor`、收据和插件副本。命令行协议入口经版本和文件哈希核对后在插件目录内生成。安装不修改宿主安装目录、预设定义和已有的 `cordis.patch.yml`。请保留解包目录以便卸载。
 
 重新启动 CLI 管理的 Web，打开会话。点击模型选择器旁的压缩按钮，或先发送 `/compact --preview`。预估和状态查询可能读取模型目录，均不调用摘要模型。**开始压缩会把筛选后的历史发送到所选模型，可能产生费用。**
+
+## 使用 GitHub Packages
+
+GitHub Packages 提供带作用域的命令行安装器，内部保留 DSH 使用的插件名。只想下载插件时，可直接使用上面的 Releases 附件。使用 npm 客户端需要账号具有包读取权限，并按 [GitHub 的 npm 注册表说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) 完成登录。不要把令牌写入仓库。
+
+~~~powershell
+npm login --scope=@fujiwaerio --auth-type=legacy --registry=https://npm.pkg.github.com
+npm install --global @fujiwaerio/dsh-smart-compact@0.3.0-pre.1 --registry=https://npm.pkg.github.com
+dsh-smart-compact install --profile web --dry-run
+dsh-smart-compact install --profile web
+~~~
+
+更新前先退出目标宿主。卸载时先运行 `dsh-smart-compact uninstall --profile web`，再按需移除全局 npm 包。
 
 ## 手动压缩
 
