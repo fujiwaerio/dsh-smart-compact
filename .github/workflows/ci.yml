@@ -32,108 +32,7 @@ jobs:
         env:
           TAG: ${{ inputs.release_tag }}
         run: |
-          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?
-        with:
-          node-version: '24'
-          cache: npm
-      - id: version
-        shell: pwsh
-        env:
-          TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
-        run: |
-          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($v -notmatch '^\d+\.\d+\.\d+(-[a-z0-9.-]+)?$' -or ($env:TAG -and $env:TAG -cne "v$v")) { throw 'Tag/version mismatch' }
-          "version=$v" >> $env:GITHUB_OUTPUT
-      - run: npm ci --no-audit --no-fund
-      - name: Install isolated DSH and ops-ptc
-        shell: pwsh
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'harness'
-          npm install --global --prefix $prefix --no-audit --no-fund '@deepseek-ai/dsh@0.3.0-rc.4' 'dsh-ops@0.5.11'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "DSH_CLI_ROOT=$prefix/node_modules/@deepseek-ai/dsh" >> $env:GITHUB_ENV
-          "DSH_OPS_ROOT=$prefix/node_modules/dsh-ops" >> $env:GITHUB_ENV
-      - run: npm run bootstrap
-      - run: npm run check
-      - name: Install matching Chromium headless shell
-        run: node node_modules/playwright-core/cli.js install --only-shell chromium
-      - name: Test native loop, Web, protocols and offline recovery
-        run: npm run verify
-      - name: Verify release files and prepare scoped installer
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          $name = "dsh-smart-compact-$env:VERSION"
-          $report = Get-Content dist/verification.json -Raw | ConvertFrom-Json
-          if ($report.ops -ne '0.5.11' -or $report.host.Count -ne 19 -or $report.tests.fail -or $report.archive.sha256 -ne (Get-FileHash "dist/$name.tgz").Hash) { throw 'Incomplete verification' }
-          git archive --format=zip --prefix=dsh-smart-compact/ --output="dist/$name-src.zip" HEAD
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $sums = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name }
-          $sums | Set-Content dist/SHA256SUMS.txt -Encoding utf8
-          New-Item -ItemType Directory -Path registry | Out-Null
-          tar -xzf "dist/$name.tgz" -C registry
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item -Path LICENSE,NOTICE.md,README.md -Destination registry
-          $scope = $env:GITHUB_REPOSITORY_OWNER.ToLowerInvariant()
-          @{
-            name = "@$scope/dsh-smart-compact"
-            version = $env:VERSION
-            description = 'Installer and offline recovery CLI for dsh-smart-compact'
-            license = 'SEE LICENSE IN LICENSE'
-            repository = @{ type = 'git'; url = "git+https://github.com/$env:GITHUB_REPOSITORY.git" }
-            bin = @{ 'dsh-smart-compact' = 'package/bin/cli.mjs' }
-            files = @('package','NOTICE.md','LICENSE','README.md')
-            engines = @{ node = '>=24' }
-            publishConfig = @{ registry = 'https://npm.pkg.github.com' }
-          } | ConvertTo-Json -Depth 4 | Set-Content registry/package.json -Encoding utf8
-          npm pack ./registry --ignore-scripts --silent
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $tgz = (Get-Item "$scope-$name.tgz").FullName
-          New-Item -ItemType Directory -Path smoke | Out-Null
-          tar -xzf $tgz -C smoke
-          node smoke/package/package/bin/cli.mjs install --profile web --home smoke/home
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node smoke/package/package/bin/cli.mjs uninstall --profile web --home smoke/home
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified
-          path: |
-            dist/
-            *.tgz
-          if-no-files-found: error
-
-  publish:
-    needs: verify
-    if: github.ref_type == 'tag' || (github.ref == 'refs/heads/main' && inputs.release_tag != '')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: verified
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          registry-url: https://npm.pkg.github.com
-      - name: Publish verified installer and GitHub release
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-          scope="${GITHUB_REPOSITORY_OWNER,,}"
-          if ! npm view "@$scope/dsh-smart-compact@$VERSION" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
-            npm publish ./*.tgz --ignore-scripts --registry=https://npm.pkg.github.com --tag preview
-          fi
-          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
-            gh release create "v$VERSION" --verify-tag --prerelease --title "dsh-smart-compact $VERSION" --notes "Windows · Node.js 24 · DSH 0.3.0-rc.4 · dsh-ops 0.5.11. See README for installation and MITNC-1.0 terms." dist/*
-          fi
-) { throw 'Invalid release tag' }
+          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$') { throw 'Invalid release tag' }
           $qa = git rev-parse HEAD
           git checkout --detach "refs/tags/$env:TAG"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -165,11 +64,6 @@ jobs:
         run: node node_modules/playwright-core/cli.js install --only-shell chromium
       - name: Test native loop, Web, protocols and offline recovery
         run: npm run verify
-      - name: Diagnose Web failure
-        if: failure()
-        shell: pwsh
-        run: |
-          node scripts/smoke.mjs web browser 2>&1 | ForEach-Object { "$_" -replace 'token=[^&\s]+','token=hidden' } | Select-Object -Last 36
       - name: Verify release files and prepare scoped installer
         shell: pwsh
         env:
