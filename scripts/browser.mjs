@@ -94,7 +94,15 @@ export async function browserTest(ctx, { root, sessionId, adapter, profile }) {
     assert.equal(await fallback.count(), 0)
     await select('设置范围', 'session')
     await grant.check()
+    assert(await grant.isChecked())
+    const saving = page.waitForRequest(req =>
+      req.url() === origin + '/api/dsh-smart-compact' && req.postDataJSON()?.action === 'save',
+    )
     await btn('仅保存').click()
+    const payload = (await saving).postDataJSON()
+    assert.equal(payload.sessionId === sessionId, true, 'Web selected a different session')
+    assert.equal(payload.scope, 'session')
+    assert.equal(payload.options?.allowCrossProvider, true, 'Consent missing from save request')
     await modal.getByText(/会话设置已保存/).waitFor({ timeout: 4000 })
     assert.equal(ctx.smartCompact.getSettings(agent).allowCrossProvider, true)
     await btn('撤销跨服务商授权').click({ timeout: 3500 })

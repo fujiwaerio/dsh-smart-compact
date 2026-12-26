@@ -157,7 +157,12 @@ for (const profile of profiles) {
       const output =
         mode === 'stdio'
           ? await run('scripts/protocol.mjs', profile)
-          : await run('scripts/smoke.mjs', profile, mode)
+          : mode === 'browser'
+            ? await invoke(native, ['scripts/smoke.mjs', profile, mode], {
+                ...env,
+                DSH_TEST_HOME_PARENT: join(root, '.sandbox'),
+              })
+            : await run('scripts/smoke.mjs', profile, mode)
       const row = { profile, mode }
       if (mode === 'stdio') {
         const res = JSON.parse(output.split('\n')[0])
