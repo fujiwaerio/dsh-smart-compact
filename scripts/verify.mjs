@@ -148,11 +148,12 @@ if (privateCases) {
 }
 const profiles = ['web', 'headless', 'acp', 'sdk', 'sdk-minimal']
 const jobs = []
+let browserJob
 const results = []
 for (const profile of profiles) {
   const gui = profile === 'web'
   for (const mode of [gui ? 'browser' : 'installed', 'uninstalled', 'loop', ...(gui ? [] : ['stdio'])]) {
-    jobs.push(async () => {
+    const check = async () => {
       const output =
         mode === 'stdio'
           ? await run('scripts/protocol.mjs', profile)
@@ -196,10 +197,20 @@ for (const profile of profiles) {
       }
       console.log('OK', profile, mode)
       results.push(row)
-    })
+    }
+    if (mode === 'browser') browserJob = check
+    else jobs.push(check)
   }
 }
 const errors = []
+// Keep Chromium startup separate from concurrent Node host boot on hosted runners.
+assert(browserJob)
+try {
+  await browserJob()
+} catch (e) {
+  console.error(String(e.stderr || e.message).slice(-2600).replace(/token=[^&\s]+/gi, 'token=hidden'))
+  throw Error('Web browser acceptance failed')
+}
 await Promise.all(
   Array.from({ length: 3 }, async () => {
     while (jobs.length) {
