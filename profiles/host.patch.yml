@@ -1,0 +1,5 @@
+- id: compaction-basic
+  disabled: true
+- insert:
+    - id: smart-compact-engine
+      name: dsh-smart-compact/engine

@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "rootDir": "./src",
+    "jsx": "react-jsx",
+    "types": ["node", "react"],
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@deepseek-ai/dsh-session-store/src/*.ts": [
+        "./node_modules/@deepseek-ai/dsh-session-store/lib/types/*.d.ts"
+      ],
+      "@deepseek-ai/dsh-compaction-basic/src/*.ts": [
+        "./node_modules/@deepseek-ai/dsh-compaction-basic/lib/types/*.d.ts"
+      ],
+      "@deepseek-ai/dsh-session-persistence-jsonl/src/*.ts": [
+        "./node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/types/*.d.ts"
+      ]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

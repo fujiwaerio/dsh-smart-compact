@@ -1,0 +1,165 @@
+{
+  "name": "dsh-smart-compact",
+  "version": "0.3.0-pre.1",
+  "type": "module",
+  "description": "Segmented native compaction, recovery and budget controls for DeepSeek Harness.",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": "0.3.0-rc.4"
+  },
+  "main": "./lib/index.js",
+  "types": "./lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./engine": "./lib/engine.js",
+    "./registry": "./lib/registry.js",
+    "./command": "./lib/command.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsh-smart-compact": "./bin/cli.mjs"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "docs",
+    "examples",
+    "profiles",
+    "cordis.patch.yml",
+    "LICENSE",
+    "NOTICE.md",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-brand": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-compaction-basic": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-format-catalog": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-util-values": "0.3.0-rc.4",
+    "@deepseek-ai/dsh": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-persistence": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-compaction": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-token-meter": "0.3.0-rc.4",
+    "@deepseek-ai/cordis-plugin-loader": "*",
+    "@deepseek-ai/node-addon-system": "~0.1.2",
+    "koffi": "3.1.1",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml",
+        "./profiles/presets.patch.yml"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "bootstrap": "node scripts/bootstrap.mjs",
+    "build": "node scripts/build.mjs",
+    "check": "node node_modules/typescript/bin/tsc --noEmit",
+    "test": "node --max-old-space-size=6144 --test --test-concurrency=1 tests/*.test.mjs",
+    "verify": "node scripts/verify.mjs",
+    "prepack": "node scripts/build.mjs",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"bin/*.mjs\" \"scripts/*.mjs\" \"tests/*.mjs\" package.json tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.0",
+    "typescript": "6.0.3",
+    "esbuild": "0.28.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "playwright-core": "1.61.1",
+    "@types/react-dom": "^18.3.0",
+    "prettier": "3.9.10"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-brand": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-compaction-basic": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-format-catalog": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-format-v3-to-v4": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-util-values": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-persistence": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent-preset-registry": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-connection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-commands": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-compaction": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-token-meter": {
+      "optional": true
+    },
+    "@deepseek-ai/cordis-plugin-loader": {
+      "optional": true
+    },
+    "@deepseek-ai/node-addon-system": {
+      "optional": true
+    },
+    "koffi": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-data": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-store": {
+      "optional": true
+    }
+  }
+}

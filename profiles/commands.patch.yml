@@ -1,0 +1,5 @@
+- id: command-compact
+  disabled: true
+- insert:
+    - id: smart-compact-command
+      name: dsh-smart-compact/command

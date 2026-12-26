@@ -1,0 +1,3 @@
+# Make the hooks available before mounting any built-in or dynamic preset.
+- id: agent-preset-registry
+  inject: [smartCompact]

@@ -1,0 +1,18 @@
+{
+  "route": null,
+  "target": 20,
+  "keepRecent": true,
+  "trimSdk": true,
+  "deep": false,
+  "auto": true,
+  "compactOnPayloadTooLarge": false,
+  "allowCrossProvider": false,
+  "chunkTokens": 48000,
+  "maxTokens": 8192,
+  "concurrency": 3,
+  "timeoutMs": 120000,
+  "warn": 65,
+  "trigger": 75,
+  "urgent": 85,
+  "critical": 95
+}

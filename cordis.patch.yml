@@ -1,0 +1,6 @@
+# Common host service. The installer overlays only the rows owned by this profile.
+- insert:
+    - id: smart-compact
+      name: dsh-smart-compact
+      config:
+        directory: !!js dshHomePath('smart-compact')
