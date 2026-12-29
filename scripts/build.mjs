@@ -1,8 +1,14 @@
 import { build } from 'esbuild'
-import { existsSync, lstatSync, readdirSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs'
+import { locate } from '../bin/host.mjs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
+const cli = locate(undefined, true)
+const { version } = JSON.parse(readFileSync(join(cli, 'package.json'), 'utf8'))
+const peer = JSON.parse(readFileSync('node_modules/@deepseek-ai/dsh-compaction-basic/package.json', 'utf8'))
+if (peer.version !== version) throw Error('DSH 版本与构建依赖不一致，请重新执行 bootstrap')
 for (const dir of ['lib', 'lib/shared', 'lib/types']) {
   if (existsSync(dir) && !lstatSync(dir).isDirectory()) throw Error('Invalid build output directory ' + dir)
 }
@@ -31,6 +37,11 @@ if (host.length)
     entryPoints: host.map(x => 'src/' + x + '.ts'),
     outdir: 'lib',
     platform: 'node',
+    define: {
+      DSH_REQUEST_EVENT: JSON.stringify(
+        version === '0.3.0-rc.4' ? 'agent/request-error' : 'agent/request-finish',
+      ),
+    },
     format: 'esm',
     preserveSymlinks: true,
     target: 'node24',
@@ -68,3 +79,4 @@ if (existsSync('src/client.tsx'))
     },
     footer: { js: 'return module.exports;}});' },
   })
+writeFileSync('lib/host.json', JSON.stringify({ version }) + '\n')

@@ -7,7 +7,7 @@ import type { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { setTimeout as delay } from 'node:timers/promises'
 import { commit, inspect, planFor, select } from './native.js'
 import { makePlan } from './history.js'
-import { summarize, issueOf, abortable, type Progress } from './summary.js'
+import { summarize, issueOf, abortable, type Progress, type SummaryUsage } from './summary.js'
 import { type Settings, type Overrides, type Route } from './settings.js'
 import { Store, type Scope } from './store.js'
 
@@ -40,6 +40,7 @@ export interface Report {
   met: boolean
   calls: number
   retries: number
+  usage?: SummaryUsage
   parts: number
   removed: number
   sdkSkipped: number
@@ -62,22 +63,27 @@ class MissingWindow extends Error {}
 export class CompactCancelled extends Error {}
 const fresh = () => new AbortController().signal
 
+// Match DSH's model-selection projection. The last adapter default is not a user choice.
+function recorded(header: EpochHeader): ModelSelection {
+  const { provider, model, reasoningEffort } = header.config
+  return header.adapterDefaults?.reasoningEffort ? { provider, model } : { provider, model, reasoningEffort }
+}
 export function current(agent: Agent): ModelSelection {
-  const model = agent.model.current() ?? agent.session.requestHeader()?.config ?? agent.options
+  const header = agent.session.requestHeader()
+  const model = agent.model.current() ?? (header ? recorded(header) : agent.options)
   if (!model.provider || !model.model) throw Error('当前会话尚未选择模型')
   return { provider: model.provider, model: model.model, reasoningEffort: model.reasoningEffort }
 }
 export function summaryDefault(agent: Agent, target: ModelSelection = current(agent)): ModelSelection {
-  const previous = agent.session.requestHeader()?.config
-  if (!previous || previous.provider === target.provider) return target
-  const { provider, model, reasoningEffort } = previous
-  return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+  const header = agent.session.requestHeader()
+  return header && header.config.provider !== target.provider ? recorded(header) : target
 }
 function chosen(s: Settings, main: ModelSelection): Route {
+  const effort = s.followEffort === 'default' ? undefined : (s.followEffort ?? main.reasoningEffort)
   const route = s.route ?? {
     provider: main.provider,
     model: main.model,
-    ...(main.reasoningEffort ? { effort: main.reasoningEffort } : {}),
+    ...(effort ? { effort } : {}),
   }
   if (route.provider !== main.provider && !s.allowCrossProvider)
     throw Error('跨服务商压缩需要显式允许，历史尚未发送')
@@ -93,7 +99,7 @@ function routeHeader(agent: Agent, model: ModelSelection): EpochHeader {
     header &&
     header.config.provider === model.provider &&
     header.config.model === model.model &&
-    header.config.reasoningEffort === model.reasoningEffort
+    recorded(header).reasoningEffort === model.reasoningEffort
   )
     return header
   return {
@@ -144,17 +150,14 @@ export class Controller {
   }
   async saveSettings(agent: Agent, scope: Scope, input: Overrides | null) {
     const { result } = this.store.prospective(agent.id, scope, input)
-    if (result.route && input && (input.route || input.allowCrossProvider !== undefined)) {
-      const main = summaryDefault(agent)
-      if (input.allowCrossProvider === false && input.route === undefined) {
-        // Removing consent must work even when the old provider is gone.
-        if (result.route.provider !== main.provider) input = { ...input, route: null }
-      } else {
-        const route = chosen(result, main)
-        checkEffort(route, await this.host.llm.resolveModelInfo(route.provider, route.model))
-        const latest = this.store.prospective(agent.id, scope, input).result
-        if (JSON.stringify(result) !== JSON.stringify(latest)) throw Error('设置已变更，请重新读取后再保存')
-      }
+    if (result.route && input?.allowCrossProvider === false && input.route === undefined) {
+      // Removing consent must work even when the old provider is gone.
+      if (result.route.provider !== summaryDefault(agent).provider) input = { ...input, route: null }
+    } else if (input?.route || input?.followEffort) {
+      const route = chosen(result, summaryDefault(agent))
+      checkEffort(route, await this.host.llm.resolveModelInfo(route.provider, route.model))
+      const latest = this.store.prospective(agent.id, scope, input).result
+      if (JSON.stringify(result) !== JSON.stringify(latest)) throw Error('设置已变更，请重新读取后再保存')
     }
     this.store.save(agent.id, scope, input)
     return this.getSettings(agent)
@@ -220,16 +223,23 @@ export class Controller {
       (options.automatic ? this.gates.get(agent.session)?.original : undefined) ?? summaryDefault(agent, main)
     const route = chosen(saved, from)
     const s = { ...saved, route }
+    const separate = route.provider !== main.provider || route.model !== main.model
+    const summaryInfo = separate
+      ? await abortable(this.host.llm.resolveModelInfo(route.provider, route.model, signal), signal)
+      : undefined
+    // Measure only after asynchronous discovery, so the span and its revision agree.
     const budget = await this.budget(agent, s, main, signal, options.pending)
-    const info =
-      route.provider === main.provider && route.model === main.model
-        ? budget.info
-        : await abortable(this.host.llm.resolveModelInfo(route.provider, route.model, signal), signal)
+    const info = summaryInfo ?? budget.info
     checkEffort(route, info)
-    const m = this.host.tokenMeter.measure(agent.session, routeHeader(agent, main))
+    const m = budget.m
     const span = select(agent.session, m, s, budget.window, this.host.tokenMeter, options.range)
-    const plan = span ? planFor(agent.session, span, s, info) : makePlan([], s, info)
     const floor = span?.floor ?? m.totalTokens
+    if (
+      options.reason === 'pressure' &&
+      floor + budget.pending >= ((budget.window - budget.reserve) * s.critical) / 100
+    )
+      throw Error('即使压缩到最小仍无法腾出安全空间，请缩短输入或选择更大窗口。未调用摘要模型')
+    const plan = span ? planFor(agent.session, span, s, info) : makePlan([], s, info)
     const target = Math.floor((budget.window * s.target) / 100)
     const preview = {
       route,
@@ -279,6 +289,7 @@ export class Controller {
       if (!span) return null
       let calls = 0,
         retries = 0
+      let usage: SummaryUsage | undefined
       const result = await commit({
         agent,
         session,
@@ -304,6 +315,7 @@ export class Controller {
           })
           calls = out.calls
           retries = out.retries
+          usage = out.usage
           return {
             text: out.text,
             provider: plan.route.provider,
@@ -327,6 +339,7 @@ export class Controller {
         met: after <= target,
         calls,
         retries,
+        ...(usage ? { usage } : {}),
         time: Date.now(),
       }
       this.reports.set(session, report)

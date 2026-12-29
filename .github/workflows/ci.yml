@@ -18,6 +18,12 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.3.0-rc.4', '0.4.0-rc.1']
+    env:
+      DSH_VERSION: ${{ matrix.dsh }}
     timeout-minutes: 18
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -33,10 +39,8 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$') { throw 'Invalid release tag' }
-          $qa = git rev-parse HEAD
           git checkout --detach "refs/tags/$env:TAG"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git restore --source=$qa -- scripts/verify.mjs scripts/browser.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -50,14 +54,32 @@ jobs:
           if ($v -notmatch '^\d+\.\d+\.\d+(-[a-z0-9.-]+)?$' -or ($env:TAG -and $env:TAG -cne "v$v")) { throw 'Tag/version mismatch' }
           "version=$v" >> $env:GITHUB_OUTPUT
       - run: npm ci --no-audit --no-fund
-      - name: Install isolated DSH and ops-ptc
+      - name: Install isolated DSH and compatible presets
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'harness'
-          npm install --global --prefix $prefix --no-audit --no-fund '@deepseek-ai/dsh@0.3.0-rc.4' 'dsh-ops@0.5.11'
+          $packages = @("@deepseek-ai/dsh@$env:DSH_VERSION")
+          if ($env:DSH_VERSION -eq '0.3.0-rc.4') {
+            $packages += 'dsh-ops@0.5.11'
+            "DSH_OPS_ROOT=$prefix/node_modules/dsh-ops" >> $env:GITHUB_ENV
+          }
+          npm install --global --prefix $prefix --no-audit --no-fund @packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "DSH_CLI_ROOT=$prefix/node_modules/@deepseek-ai/dsh" >> $env:GITHUB_ENV
-          "DSH_OPS_ROOT=$prefix/node_modules/dsh-ops" >> $env:GITHUB_ENV
+      - name: Build the pinned OPS compatibility archive and test its extracted contents
+        if: matrix.dsh == '0.4.0-rc.1'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'ops'
+          npm pack dsh-ops@0.5.11 --pack-destination $env:RUNNER_TEMP --ignore-scripts --silent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/build-ops.mjs "$env:RUNNER_TEMP/dsh-ops-0.5.11.tgz" $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $archive = "$out/dsh-ops-0.5.11-dsh-$env:DSH_VERSION.tgz"
+          tar -xzf $archive -C $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "DSH_OPS_ROOT=$out/package" >> $env:GITHUB_ENV
+          "OPS_ARCHIVE=$archive" >> $env:GITHUB_ENV
       - run: npm run bootstrap
       - run: npm run check
       - name: Install matching Chromium headless shell
@@ -71,7 +93,9 @@ jobs:
         run: |
           $name = "dsh-smart-compact-$env:VERSION"
           $report = Get-Content dist/verification.json -Raw | ConvertFrom-Json
-          if ($report.ops -ne '0.5.11' -or $report.host.Count -ne 19 -or $report.tests.fail -or $report.archive.sha256 -ne (Get-FileHash "dist/$name.tgz").Hash) { throw 'Incomplete verification' }
+          if ($report.baseline -ne $env:DSH_VERSION -or $report.host.Count -ne 19 -or $report.tests.fail -or $report.archive.sha256 -ne (Get-FileHash "dist/$name.tgz").Hash) { throw 'Incomplete verification' }
+          if ($report.ops -ne '0.5.11' -or @($report.host | Where-Object opsReads -eq 2).Count -ne 1) { throw 'Missing ops-ptc probes' }
+          if ($env:OPS_ARCHIVE) { Copy-Item -LiteralPath $env:OPS_ARCHIVE -Destination dist }
           git archive --format=zip --prefix=dsh-smart-compact/ --output="dist/$name-src.zip" HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $sums = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name }
@@ -102,7 +126,7 @@ jobs:
           node smoke/package/package/bin/cli.mjs uninstall --profile web --home smoke/home
       - uses: actions/upload-artifact@v4
         with:
-          name: verified
+          name: verified-${{ matrix.dsh }}
           path: |
             dist/
             *.tgz
@@ -118,7 +142,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: verified
+          name: verified-0.3.0-rc.4
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-0.4.0-rc.1
+          path: next-host
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -131,10 +159,15 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          (cd next-host/dist && sha256sum -c SHA256SUMS.txt)
+          cp "next-host/dist/dsh-smart-compact-$VERSION.tgz" "dist/dsh-smart-compact-$VERSION-dsh-0.4.0-rc.1.tgz"
+          jq --arg file "dsh-smart-compact-$VERSION-dsh-0.4.0-rc.1.tgz" '.archive.file = $file' next-host/dist/verification.json > dist/verification-dsh-0.4.0-rc.1.json
+          cp next-host/dist/dsh-ops-0.5.11-dsh-0.4.0-rc.1.tgz dist/
+          (cd dist && sha256sum -- *.tgz *.zip *.json > SHA256SUMS.txt)
           scope="${GITHUB_REPOSITORY_OWNER,,}"
           if ! npm view "@$scope/dsh-smart-compact@$VERSION" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
             npm publish ./*.tgz --ignore-scripts --registry=https://npm.pkg.github.com --tag preview
           fi
           if ! gh release view "v$VERSION" >/dev/null 2>&1; then
-            gh release create "v$VERSION" --verify-tag --prerelease --title "dsh-smart-compact $VERSION" --notes "Windows · Node.js 24 · DSH 0.3.0-rc.4 · dsh-ops 0.5.11. See README for installation and MITNC-1.0 terms." dist/*
+            gh release create "v$VERSION" --verify-tag --prerelease --title "dsh-smart-compact $VERSION" --notes "Windows · Node.js 24. Default package for DSH 0.3.0-rc.4. For DSH 0.4.0-rc.1 use the matching archive. The separate unofficial OPS compatibility build is optional and retains its upstream license. See README." dist/*
           fi

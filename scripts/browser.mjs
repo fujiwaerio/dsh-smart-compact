@@ -86,6 +86,24 @@ export async function browserTest(ctx, { root, sessionId, adapter, profile }) {
     const agent = ctx.agents.get(sessionId)
     const status = () => ctx.smartCompact.getStatus(agent)
     const initial = status().total
+    const effort = modal.getByLabel('思考强度', { exact: true })
+    await effort.locator('option[value="follow"]').waitFor({ state: 'attached' })
+    assert.equal(await effort.inputValue(), 'follow')
+    await select('思考强度', 'high')
+    assert.equal(await modal.getByLabel('服务商', { exact: true }).inputValue(), '')
+    await select('设置范围', 'session')
+    await btn('仅保存').click()
+    await modal.getByText(/会话设置已保存/).waitFor({ timeout: 4000 })
+    assert.equal(ctx.smartCompact.getSettings(agent).route, null)
+    assert.equal(ctx.smartCompact.getSettings(agent).followEffort, 'high')
+    await btn('重置').click()
+    await modal.getByText(/会话设置已重置/).waitFor({ timeout: 4000 })
+    await select('设置范围', 'once')
+    await select('思考强度', '')
+    await select('思考强度', 'follow')
+    await select('服务商', 'mock')
+    await select('服务商', '')
+    await select('思考强度', 'follow')
     await select('服务商', 'mock2')
     const grant = modal.getByRole('checkbox', { name: /允许把脱敏历史/ })
     await grant.waitFor()
@@ -95,8 +113,8 @@ export async function browserTest(ctx, { root, sessionId, adapter, profile }) {
     await select('设置范围', 'session')
     await grant.check()
     assert(await grant.isChecked())
-    const saving = page.waitForRequest(req =>
-      req.url() === origin + '/api/dsh-smart-compact' && req.postDataJSON()?.action === 'save',
+    const saving = page.waitForRequest(
+      req => req.url() === origin + '/api/dsh-smart-compact' && req.postDataJSON()?.action === 'save',
     )
     await btn('仅保存').click()
     const payload = (await saving).postDataJSON()

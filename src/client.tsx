@@ -50,8 +50,21 @@ function Icon() {
   )
 }
 const sources = { default: '默认策略', plugin: '插件配置', global: '全局设置', session: '会话设置' }
+function TokenGrid({ rows }: { rows: Record<string, number | undefined> }) {
+  return (
+    <dl>
+      {Object.entries(rows).map(([k, n]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{n == null ? '未知' : num(n)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
 function Meter({ usage: u }: { usage: Usage }) {
   const pct = (100 * u.total) / u.window
+  const tokens = u.last?.usage
   return (
     <section className="sc-meter" data-level={u.level}>
       <div>
@@ -73,22 +86,15 @@ function Meter({ usage: u }: { usage: Usage }) {
         <summary>
           输出预留 {num(u.reserve)} · 可用输入已占 {u.percent.toFixed(1)}% <span>用量明细</span>
         </summary>
-        <dl>
-          {(
-            [
-              ['系统提示', u.system],
-              ['SDK 说明', u.sdk],
-              ['工具定义', u.schemas],
-              ['工具结果', u.tool],
-              ['普通对话', u.ordinary],
-            ] as const
-          ).map(([k, n]) => (
-            <div key={k}>
-              <dt>{k}</dt>
-              <dd>{num(n)}</dd>
-            </div>
-          ))}
-        </dl>
+        <TokenGrid
+          rows={{
+            系统提示: u.system,
+            'SDK 说明': u.sdk,
+            工具定义: u.schemas,
+            工具结果: u.tool,
+            普通对话: u.ordinary,
+          }}
+        />
         <small>分项为估算值，合计可能与服务商校准后的用量不同。</small>
         <p>
           模型来源　{sources[u.sources.route]} · 413 恢复
@@ -96,10 +102,29 @@ function Meter({ usage: u }: { usage: Usage }) {
           {sources[u.sources.payload]}）
         </p>
         {u.last ? (
-          <p>
-            上次压缩　{num(u.last.before)} → {num(u.last.after)} · {u.last.parts} 段 · {u.last.calls} 次调用
-            {u.last.reason === 'payload' ? ' · 413 恢复' : ''}
-          </p>
+          <>
+            <p>
+              上次压缩　{num(u.last.before)} → {num(u.last.after)} · {u.last.parts} 段 · {u.last.calls} 次调用
+              {u.last.reason === 'payload' ? ' · 413 恢复' : ''}
+            </p>
+            {tokens ? (
+              <>
+                <small>
+                  摘要用量（{tokens.samples}/{u.last.calls} 次调用返回 token 统计）
+                </small>
+                <TokenGrid
+                  rows={{
+                    未缓存输入: tokens.inputTokens,
+                    输出: tokens.outputTokens,
+                    缓存读取: tokens.cacheReadTokens,
+                    缓存写入: tokens.cacheWriteTokens,
+                  }}
+                />
+              </>
+            ) : (
+              <small>服务商未返回摘要用量。</small>
+            )}
+          </>
         ) : (
           u.checkpoint && (
             <p>
@@ -129,10 +154,13 @@ function edits(base: Settings, form: Settings): Overrides {
   }
   if (
     JSON.stringify(base.route) !== JSON.stringify(form.route) ||
+    base.followEffort !== form.followEffort ||
     base.allowCrossProvider !== form.allowCrossProvider
   ) {
     patch.route = form.route
-    patch.allowCrossProvider = form.allowCrossProvider
+    if (!form.route) patch.followEffort = form.followEffort
+    if (base.allowCrossProvider !== form.allowCrossProvider || base.route?.provider !== form.route?.provider)
+      patch.allowCrossProvider = form.allowCrossProvider
   }
   return patch
 }
@@ -188,11 +216,13 @@ function CompactDialog({
     // or a session's billable opt-in into a different scope.
     const draft = { ...base }
     if (pin === 'once' && next !== 'once') {
-      for (const key of ['target', 'keepRecent', 'trimSdk', 'deep', 'route'] as const) {
-        if (JSON.stringify(form[key]) !== JSON.stringify(saved.session[key])) {
-          Object.assign(draft, { [key]: form[key] })
-          if (key === 'route') draft.allowCrossProvider = false
-        }
+      for (const key of ['target', 'keepRecent', 'trimSdk', 'deep'] as const) {
+        if (form[key] !== saved.session[key]) Object.assign(draft, { [key]: form[key] })
+      }
+      if (edits(saved.session, form).route !== undefined) {
+        draft.route = form.route
+        draft.followEffort = form.followEffort
+        draft.allowCrossProvider = false
       }
     }
     setForm(draft)
@@ -201,9 +231,10 @@ function CompactDialog({
     setError('')
   }
   function select(r: Route | null) {
-    if (provider !== r?.provider || model !== r?.model) setInfo(undefined)
-    if (provider !== r?.provider) setModels([])
-    edit({ route: r, allowCrossProvider: false })
+    const next = r ?? main
+    if (provider !== next?.provider || model !== next?.model) setInfo(undefined)
+    if (provider !== next?.provider) setModels([])
+    edit({ route: r, followEffort: null, allowCrossProvider: false })
   }
   useEffect(() => {
     const el = ref.current!
@@ -287,6 +318,7 @@ function CompactDialog({
     const changes = edits(pin === 'global' ? saved.global : saved.session, form)
     const opts = {
       route,
+      ...(!route ? { followEffort: form.followEffort } : {}),
       target,
       keepRecent,
       trimSdk,
@@ -377,7 +409,9 @@ function CompactDialog({
         .catch(() => {})
     }
   }
-  const effort = route ? route.effort : main?.reasoningEffort
+  const followsEffort = !route && form?.followEffort == null
+  const fixed = route ? route.effort : form?.followEffort === 'default' ? undefined : form?.followEffort
+  const effort = followsEffort ? main?.reasoningEffort : fixed
   const invalid = !!(info && effort && !info.efforts.some(x => x.id === effort))
   return (
     <dialog
@@ -434,14 +468,17 @@ function CompactDialog({
             思考强度
             <select
               aria-label="思考强度"
-              value={effort ?? ''}
-              disabled={!info || (!info.efforts.length && !invalid)}
-              onChange={e =>
-                select({ provider, model, ...(e.target.value ? { effort: e.target.value } : {}) })
-              }
+              value={followsEffort ? 'follow' : (fixed ?? '')}
+              disabled={!info || (!!route && !info.efforts.length && !invalid)}
+              onChange={e => {
+                const value = e.target.value
+                if (route) edit({ route: { provider, model, ...(value ? { effort: value } : {}) } })
+                else edit({ followEffort: value === 'follow' ? null : value || 'default' })
+              }}
             >
+              {!route && <option value="follow">跟随会话 · {main.reasoningEffort ?? '模型默认'}</option>}
               <option value="">模型默认{info?.defaultEffort ? ' · ' + info.defaultEffort : ''}</option>
-              {options(info?.efforts ?? [], effort ?? '')}
+              {options(info?.efforts ?? [], fixed ?? '')}
             </select>
           </label>
           <small>

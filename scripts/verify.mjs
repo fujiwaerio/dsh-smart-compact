@@ -20,7 +20,7 @@ import { locate, plugin } from '../bin/host.mjs'
 import { fixtures } from './fixtures.mjs'
 const root = fileURLToPath(new URL('../', import.meta.url))
 process.chdir(root)
-const cli = locate()
+const cli = locate(undefined, true)
 const native = existsSync(join(cli, 'runtime/node.exe')) ? join(cli, 'runtime/node.exe') : process.execPath
 const dir = mkdtempSync(join(tmpdir(), 'dsh-smart-qa-'))
 const dest = join(root, 'dist')
@@ -92,6 +92,7 @@ for (const file of [
   'docs/OFFLINE.md',
   'examples/settings.json',
   'lib/client.js',
+  'lib/host.json',
   'lib/index.js',
   'lib/types/index.d.ts',
   'lib/rescue.js',
@@ -102,13 +103,14 @@ for (const file of [
   assert(files.includes('package/' + file), file)
 await invoke('tar', ['-xzf', packed, '-C', dir])
 const archive = join(dir, 'package')
+assert.equal(JSON.parse(readFileSync(join(archive, 'lib/host.json'))).version, report.baseline)
 const manifest = JSON.parse(readFileSync(join(archive, 'package.json')))
 assert.equal(manifest.license, 'SEE LICENSE IN LICENSE')
 assert.match(readFileSync(join(archive, 'LICENSE'), 'utf8'), /^MIT \+ NO CLAUDE License \(MITNC-1\.0\)/)
 assert.match(readFileSync(join(archive, 'NOTICE.md'), 'utf8'), /Copyright \(c\) 2026 DeepSeek/)
 for (const file of files) {
   assert(
-    /^package\/(?:(?:bin\/[\w-]+\.mjs|lib\/(?:shared\/chunk-[A-Z0-9]+\.js|types\/[\w-]+\.d\.ts|[\w-]+\.js)|docs\/[\w-]+\.(?:png|md)|profiles\/[\w-]+\.patch\.yml|examples\/settings\.json)|README\.md|LICENSE|NOTICE\.md|package\.json|cordis\.patch\.yml)$/.test(
+    /^package\/(?:(?:bin\/[\w-]+\.mjs|lib\/(?:host\.json|shared\/chunk-[A-Z0-9]+\.js|types\/[\w-]+\.d\.ts|[\w-]+\.js)|docs\/[\w-]+\.(?:png|md)|profiles\/[\w-]+\.patch\.yml|examples\/settings\.json)|README\.md|LICENSE|NOTICE\.md|package\.json|cordis\.patch\.yml)$/.test(
       file,
     ),
     file,
@@ -188,6 +190,10 @@ for (const profile of profiles) {
           row.turns = output.split('\n').filter(s => s.startsWith('[loop]')).length
           const ok = output.split('\n').find(s => s.startsWith('[loop-ok] '))
           assert(ok && row.turns > 0 && row.turns === JSON.parse(ok.slice(10)).turns)
+          if (gui && report.ops) {
+            row.opsReads = JSON.parse(ok.slice(10)).opsReads
+            assert.equal(row.opsReads, 2)
+          }
         } else if (mode !== 'uninstalled') {
           const r = JSON.parse(
             output
@@ -213,7 +219,11 @@ assert(browserJob)
 try {
   await browserJob()
 } catch (e) {
-  console.error(String(e.stderr || e.message).slice(-2600).replace(/token=[^&\s]+/gi, 'token=hidden'))
+  console.error(
+    String(e.stderr || e.message)
+      .slice(-2600)
+      .replace(/token=[^&\s]+/gi, 'token=hidden'),
+  )
   throw Error('Web browser acceptance failed')
 }
 await Promise.all(

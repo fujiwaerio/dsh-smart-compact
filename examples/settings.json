@@ -1,5 +1,6 @@
 {
   "route": null,
+  "followEffort": null,
   "target": 20,
   "keepRecent": true,
   "trimSdk": true,

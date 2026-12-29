@@ -136,41 +136,56 @@ export function retryParts(text: string, merge: boolean): [string, string] {
   const label = redact((old?.[1] ?? [...ids].join(', ')).slice(0, 80))
   return ['[fragment 1/2 ' + label + ']\n' + a, '[fragment 2/2 ' + label + ']\n' + b]
 }
-function split(text: string, label: string, budget: number, parts: string[]): void {
-  if (estimate(text) <= budget) {
-    parts.push(text)
-    return
-  }
-  const bodyBudget = budget - estimate(label) - 48
+// Only split a group when it cannot fit in a fresh request. Fill the previous
+// request's remaining space with its first fragment if there is enough room.
+function fragments(text: string, label: string, budget: number, free: number) {
+  if (estimate(text) <= budget) return [text]
+  const overhead = estimate(label) + 48
+  const full = budget - overhead
+  let room = free - overhead >= full / 4 ? free - overhead : full
   const slices: string[] = []
-  const cut = (s: string) => {
-    if (estimate(s) <= bodyBudget) {
-      slices.push(s)
-      return
+  let start = 0,
+    end = 0,
+    units = 0
+  for (const ch of text) {
+    // Exactly the numerator of estimate(). Iterating code points keeps pairs intact.
+    const cost = 3 * Buffer.byteLength(ch) - 2 * ch.length
+    if (units + cost > room * 3) {
+      slices.push(text.slice(start, end))
+      start = end
+      units = 0
+      room = full
     }
-    const [a, b] = bisect(s)
-    cut(a)
-    cut(b)
+    units += cost
+    end += ch.length
   }
-  cut(text)
-  slices.forEach((s, i) => parts.push('[fragment ' + (i + 1) + '/' + slices.length + ' ' + label + ']\n' + s))
+  slices.push(text.slice(start))
+  return slices.map((slice, i) => '[fragment ' + (i + 1) + '/' + slices.length + ' ' + label + ']\n' + slice)
 }
-export function pack(items: readonly string[], budget: number): string[] {
+function packGroups(items: readonly { text: string; label: string }[], budget: number): string[] {
   const parts: string[] = []
   let current = '',
     cost = 0
-  for (const item of items) {
-    const price = estimate(item) + 2
-    if (current && cost + price > budget) {
-      parts.push(current)
-      current = ''
-      cost = 0
+  for (const { text, label } of items) {
+    for (const item of fragments(text, label, budget, budget - cost - 2)) {
+      const price = estimate(item) + 2
+      if (current && cost + price > budget) {
+        parts.push(current)
+        current = ''
+        cost = 0
+      }
+      current += (current ? '\n\n' : '') + item
+      cost += price
     }
-    current += (current ? '\n\n' : '') + item
-    cost += price
   }
   if (current) parts.push(current)
   return parts
+}
+export function pack(items: readonly string[], budget: number): string[] {
+  return packGroups(
+    items.map(text => ({ text, label: '' })),
+    budget,
+  )
 }
 export function makePlan(
   messages: readonly Message[],
@@ -189,11 +204,9 @@ export function makePlan(
     Math.floor((window - maxTokens - 1536) / 3),
   )
   if (budget < 768) throw Error('分段预算过小')
-  const skip = { n: 0 },
-    raw: string[] = []
-  for (const { text, label } of groups(messages, s.trimSdk, skip)) split(text, label, budget, raw)
-  if (!raw.length) raw.push('[该段只有可重建的系统说明、空消息或已省略的内容，无用户任务。]')
-  const parts = pack(raw, budget)
+  const skip = { n: 0 }
+  const parts = packGroups(groups(messages, s.trimSdk, skip), budget)
+  if (!parts.length) parts.push('[该段只有可重建的系统说明、空消息或已省略的内容，无用户任务。]')
   return {
     parts,
     budget,

@@ -81,7 +81,7 @@ export interface Span {
 function isHuman(session: Session, seq: SessionSeq) {
   const event = session.eventAt(seq)
   if (event?.type !== 'user/message') return false
-  return event.data.source === undefined || event.data.source.kind === 'user'
+  return event.data.source === undefined || ['user', 'user-question-reply'].includes(event.data.source.kind)
 }
 // Follow native checkpoint ancestry only, never unrelated events from a branch.
 function latestInstruction(session: Session, nodes: readonly SessionSeq[]) {
@@ -142,7 +142,8 @@ export function select(
       tail += tokens
       if (toolPairingBalancedBefore(session, seq)) end = i - 1
     }
-    // Preserve the user's last literal instruction when it is the final message.
+    // Retain final user messages. If SDK updates follow, latestInstruction
+    // keeps the text and attachment handles without pinning stale schemas.
     if (latest === nodes.at(-1)?.seq && end === nodes.length - 1) end--
     while (end >= start && !toolPairingBalancedAfter(session, nodes[end].seq)) end--
   }
@@ -221,6 +222,9 @@ export async function commit(q: Transaction) {
   return compactSurfaceRegion(
     {
       meter,
+      // 0.4 can quote recent dialogue and shorten tool outputs independently.
+      // The plugin already protects the tail and splits redacted history.
+      ...{ fileText: () => '[附件]', shorten: () => null },
       summarize: async () => {
         const result = await q.generate()
         signal.throwIfAborted()
@@ -250,6 +254,13 @@ export async function commit(q: Transaction) {
     {
       owner: q.automatic ? 'current-turn' : null,
       stability: 'whole-surface',
+      ...{
+        quoteTokens: 0,
+        quoteBeforeSummary: false,
+        includeFailedToolCalls: false,
+        maxSummaryOmissions: 0,
+        toolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
+      },
       sourceCommandId: q.sourceCommandId,
       flush: q.flush,
     },

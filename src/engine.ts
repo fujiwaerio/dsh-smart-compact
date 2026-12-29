@@ -3,11 +3,15 @@ import type { CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import type { SessionSeq } from '@deepseek-ai/dsh-session'
-import type { Context } from '@deepseek-ai/cordis'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import type { Context, Events } from '@deepseek-ai/cordis'
+import { LlmError, type LlmFailure, type FinishReason } from '@deepseek-ai/dsh-llm'
 import { errorText } from './command.js'
 import { current, type Controller } from './controller.js'
 import type {} from './index.js'
+
+// The event name and native transaction are compiled from the same pinned host.
+declare const DSH_REQUEST_EVENT: Extract<keyof Events, 'agent/request-error' | 'agent/request-finish'>
+type Attempt = { agent: Agent; signal: AbortSignal } & ({ failure: LlmFailure } | { reason: FinishReason })
 
 /** Use DSH's service, lifetime and native transaction; replace only its policies. */
 export default class SmartEngine extends BasicCompactionEngine {
@@ -59,9 +63,20 @@ export default class SmartEngine extends BasicCompactionEngine {
       { prepend: true },
     )
     ctx.on(
-      'agent/request-error',
-      async ({ agent, failure, signal }, next) => {
+      DSH_REQUEST_EVENT,
+      async (attempt: Attempt, next) => {
+        const { agent, signal } = attempt
         if (signal.aborted) return
+        // 0.4 also reports successful replies and partial output. Preserve those
+        // replies. Discarding one to resend would charge for a second completion.
+        const reason = 'reason' in attempt ? attempt.reason : undefined
+        const failure =
+          'failure' in attempt
+            ? attempt.failure
+            : reason?.kind === 'error' || reason?.kind === 'aborted'
+              ? reason.failure
+              : undefined
+        if (!failure) return next()
         const decision = await api.requestError(agent, failure, signal)
         if (decision === 'pass') return next()
         if (decision === 'retry') return { kind: 'retry' }

@@ -2,14 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { CommandId, CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { summaryDefault, type Controller } from './controller.js'
+import type { Controller } from './controller.js'
 import type { Overrides, Route } from './settings.js'
 import { redact } from './history.js'
 import type {} from './index.js'
 export const inject = ['smartCompact', 'commands']
 export const name = 'smart-compact-command'
 const hint =
-  '--model 服务商/模型 --effort 强度 --target 20% --deep | --preview | --status | --settings [--session] | --cancel'
+  '[--follow | --model 服务商/模型] [--effort 强度或 default] --target 20% --deep | --preview | --status | --settings [--session] | --cancel'
 
 function parse(input: string) {
   const args = input.trim().split(/\s+/).filter(Boolean)
@@ -35,6 +35,7 @@ function parse(input: string) {
         action = flag
         break
       case '--model': {
+        if (values.route === null) throw Error('--model 与 --follow 不能同时使用')
         const raw = take(),
           slash = raw.indexOf('/')
         if (slash < 1 || slash === raw.length - 1) throw Error('模型格式为 provider/model')
@@ -42,6 +43,7 @@ function parse(input: string) {
         break
       }
       case '--follow':
+        if (values.route) throw Error('--model 与 --follow 不能同时使用')
         values.route = null
         break
       case '--effort':
@@ -143,6 +145,7 @@ export async function execute(
       return ok(
         '/compact ' +
           hint +
+          '\n--follow 跟随会话模型和强度。可加 --effort high 固定强度，或 --effort default 使用模型默认。' +
           '\n--settings [--session] [--follow | --model 服务商/模型] [--auto | --no-auto] [--reset]' +
           '\n--settings --payload-too-large | --no-payload-too-large（413 恢复默认关闭，每轮可能多次调用摘要模型并计费）' +
           '\n--chunk 数量 --concurrency 数量 --output 数量 --timeout-ms 毫秒' +
@@ -153,6 +156,7 @@ export async function execute(
     if (action === '--cancel') return ok(api.cancel(agent) ? '已请求取消压缩' : '当前没有压缩任务')
     if (action === '--status') {
       const x = await api.usage(agent)
+      const tokens = x.last?.usage
       const source = { default: '内置默认', plugin: '插件配置', global: '全局', session: '会话' }
       const reason = {
         manual: '手动',
@@ -212,6 +216,10 @@ export async function execute(
                 x.checkpoint.shadowed +
                 ' token'
               : '',
+          x.last &&
+            (tokens
+              ? `摘要用量（${tokens.samples}/${x.last.calls} 次调用返回 token 统计）未缓存输入 ${tokens.inputTokens} · 输出 ${tokens.outputTokens} · 缓存读取 ${tokens.cacheReadTokens ?? '未知'} · 缓存写入 ${tokens.cacheWriteTokens ?? '未知'}`
+              : '服务商未返回摘要用量。'),
           x.warning,
         ]
           .filter(Boolean)
@@ -219,8 +227,15 @@ export async function execute(
       )
     }
     if (effort) {
-      const { provider, model } = api.getSettings(agent, values).route ?? summaryDefault(agent)
-      values.route = { provider, model, ...(effort !== 'default' ? { effort } : {}) }
+      const saved =
+        action === '--settings' && scope === 'global' ? api.globalSettings() : api.getSettings(agent)
+      const route = values.route === undefined ? saved.route : values.route
+      if (route) {
+        const { provider, model } = route
+        values.route = { provider, model, ...(effort !== 'default' ? { effort } : {}) }
+      } else {
+        values.followEffort = effort
+      }
     }
     if (action === '--settings') {
       const update = reset || Object.keys(values).length > 0

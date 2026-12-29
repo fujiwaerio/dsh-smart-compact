@@ -97,6 +97,7 @@ function payload(bundles, root) {
     manifest.exports['./transport'] = './lib/transport.js'
   }
   for (const name of [
+    'lib/host.json',
     'lib/client.js',
     'lib/index.js',
     'lib/engine.js',
@@ -109,6 +110,8 @@ function payload(bundles, root) {
   }
   delete manifest.devDependencies
   delete manifest.scripts
+  // The source supports both hosts. Each packaged native transaction supports one.
+  manifest.engines.dsh = parse(body.get('lib/host.json')).version
   body.set('package.json', serialize(manifest))
   return body
 }

@@ -1,7 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-export async function runLoop({ agent, adapter, api, ctx, profile }) {
+export async function runLoop({ agent, adapter, api, profile, preset }) {
   const s = agent.session
   let turns = 0
   const send = async (text, queue = []) => {
@@ -43,9 +43,38 @@ export async function runLoop({ agent, adapter, api, ctx, profile }) {
     if (result.main === 0 && last) console.error('blocked', JSON.stringify(last.data).slice(0, 260))
     return result
   }
+  // Only the model is mocked. The host executes this request through its real
+  // PTC runtime and OPS worker against the throwaway profile's own overlay.
+  let opsReads = 0
+  const checkOps = async () => {
+    const prompt = adapter.main.at(-1).messages.filter(m => m.role === 'system')
+    assert(
+      JSON.stringify(prompt).includes('ops_inspect_local_file'),
+      'OPS file reader missing from model SDK',
+    )
+    const id = 'ops-read-' + turns
+    const probe = await send('只读检查本地测试配置', [
+      {
+        type: 'tool-call',
+        id,
+        name: 'run_code',
+        arguments: JSON.stringify({
+          description: 'Read two lines of the isolated test overlay',
+          code: 'inspect(await tools.ops_inspect_local_file({ path: "smoke.yml", limit: 2 }))',
+        }),
+      },
+    ])
+    assert.equal(probe.main, 2)
+    assert(probe.events.includes('tool/result'))
+    const reply = adapter.main.at(-1).messages.find(m => m.role === 'tool' && m.toolCallId === id)
+    assert(reply && !reply.isError, 'OPS file read failed in the PTC runtime')
+    assert(reply.content.some(c => c.type === 'text' && c.text.includes('desktop-product-telemetry')))
+    opsReads++
+  }
   const first = await send('请检查本地模拟会话。')
   assert.equal(first.main, 1)
   assert(first.events.includes('assistant/message'))
+  if (preset === 'ops-ptc') await checkOps()
   const invalid = {
     code: 'INVALID_REQUEST',
     message:
@@ -119,6 +148,7 @@ export async function runLoop({ agent, adapter, api, ctx, profile }) {
   )
   assert(adapter.main.at(-1).tools?.length > 0)
   assert(!adapter.calls.some(m => m.tools?.length))
+  if (preset === 'ops-ptc') await checkOps()
   const size = api.getStatus(agent).total
   for (let n = 0; n < 18; n++)
     s.append(
@@ -181,5 +211,5 @@ export async function runLoop({ agent, adapter, api, ctx, profile }) {
   assert.equal(adapter.main.at(-1).model, 'small')
   assert.equal(api.getStatus(agent).last.target, Math.floor(65536 * 0.2))
   assert(!s.snapshotEvents().some(e => e.type.startsWith('llm/retry')))
-  console.error('[loop-ok]', JSON.stringify({ turns }))
+  console.error('[loop-ok]', JSON.stringify({ turns, opsReads }))
 }

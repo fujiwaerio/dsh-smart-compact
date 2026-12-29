@@ -4,10 +4,11 @@ import { createRequire } from 'node:module'
 
 export const plugin = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const pkg = '@deepseek-ai/dsh'
-const baseline = plugin.engines.dsh
+const stamp = new URL('../lib/host.json', import.meta.url)
+const supported = plugin.engines.dsh.split(' || ')
 
 /** Explicit paths are authoritative, even if a different global CLI exists. */
-export function locate(root = process.env.DSH_CLI_ROOT) {
+export function locate(root = process.env.DSH_CLI_ROOT, building = false) {
   const candidates = []
   if (root) candidates.push(root)
   else {
@@ -26,6 +27,9 @@ export function locate(root = process.env.DSH_CLI_ROOT) {
   }
   const found = candidates.find(p => existsSync(join(p, 'package.json')))
   if (!found) throw Error('未找到 DSH，请用 --cli-root 或 DSH_CLI_ROOT 指向已安装的 @deepseek-ai/dsh 目录')
+  if (!building && !existsSync(stamp)) throw Error('缺少构建版本信息，请先构建插件或使用完整发行包')
+  const baseline = JSON.parse(readFileSync(building ? join(found, 'package.json') : stamp, 'utf8')).version
+  if (!supported.includes(baseline)) throw Error('仅支持 DSH ' + plugin.engines.dsh + '，检测到 ' + baseline)
   for (const [dir, expected] of [
     [found, pkg],
     [join(found, 'node_modules/@deepseek-ai/dsh-compaction-basic'), '@deepseek-ai/dsh-compaction-basic'],

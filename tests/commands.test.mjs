@@ -17,9 +17,94 @@ test('slash grammar retains nested model names, saved defaults and one-off overr
   assert.equal(requests[0].model, 'demo/summary')
   assert.equal(requests[0].reasoningEffort, 'high')
   assert.equal(service.getSettings(agent).target, 30)
-  assert.match((await command(' --status')).text, /SDK/)
+  assert.match((await command(' --status')).text, /SDK[\s\S]*服务商未返回摘要用量/)
   assert.equal((await command(' --effort invalid --settings')).kind, 'error')
   assert.equal((await command(' --wat')).kind, 'error')
+})
+test('status reports partial usage coverage and distinguishes zero from unknown cache traffic', async () => {
+  const { agent, host, requests } = fixture()
+  const stream = host.llm.stream
+  let sent = false
+  host.llm.stream = async function* (request) {
+    if (!sent) {
+      sent = true
+      yield { type: 'usage', usage: { inputTokens: 19, outputTokens: 3, cacheReadTokens: 0 } }
+    }
+    yield* stream(request)
+  }
+  const service = new Controller(host, new Store())
+  const run = rawInput => execute(service, { agent, rawInput, signal: new AbortController().signal })
+  assert.equal((await run('--deep')).kind, 'success')
+  assert.ok(requests.length >= 2)
+  const result = await run('--status')
+  assert.ok(result.text.includes('1/' + requests.length + ' 次调用返回 token 统计'))
+  assert.match(result.text, /未缓存输入 19 · 输出 3 · 缓存读取 0 · 缓存写入 未知/)
+})
+test('effort-only edits keep following the live session model and never modify it', async () => {
+  const { agent, host, requests } = fixture()
+  const service = new Controller(host, new Store())
+  const run = rawInput => execute(service, { agent, rawInput, signal: new AbortController().signal })
+  assert.equal((await run('--settings --session --effort high')).kind, 'success')
+  assert.equal(service.getSettings(agent).route, null)
+  assert.equal(service.getSettings(agent).followEffort, 'high')
+  const live = { provider: 'b', model: 'next', reasoningEffort: 'low' }
+  agent.model.current = () => live
+  assert.match((await run('--preview')).text, /b\/next · high/)
+  assert.match((await run('--preview --follow')).text, /b\/next · low/)
+  assert.match((await run('--preview --effort default')).text, /b\/next · 模型默认/)
+  assert.equal((await run('--settings --session --follow --effort unknown')).kind, 'error')
+  assert.equal(requests.length, 0)
+  assert.equal((await run('')).kind, 'success')
+  assert.ok(requests.length)
+  for (const req of requests) {
+    assert.equal(req.provider, 'b')
+    assert.equal(req.model, 'next')
+    assert.equal(req.reasoningEffort, 'high')
+  }
+  assert.deepEqual(live, { provider: 'b', model: 'next', reasoningEffort: 'low' })
+})
+test('global effort changes use the global route, independent from the active session', async () => {
+  const { agent, host, requests } = fixture()
+  const service = new Controller(host, new Store())
+  const run = rawInput => execute(service, { agent, rawInput, signal: new AbortController().signal })
+  assert.equal((await run('--settings --model a/global')).kind, 'success')
+  assert.equal((await run('--settings --session --model a/local --effort low')).kind, 'success')
+  assert.equal((await run('--settings --effort high')).kind, 'success')
+  assert.deepEqual(service.globalSettings().route, { provider: 'a', model: 'global', effort: 'high' })
+  assert.match((await run('--preview')).text, /a\/local · low/)
+  assert.equal((await run('--settings --session --follow --effort default')).kind, 'success')
+  assert.equal((await run('--model a/local --follow')).kind, 'error')
+  assert.equal((await run('')).kind, 'success')
+  assert.ok(requests.length)
+  assert(requests.every(r => r.model === 'chat' && !Object.hasOwn(r, 'reasoningEffort')))
+  assert.equal((await run('--settings --session --follow')).kind, 'success')
+  assert.deepEqual((await service.preview(agent)).route, { provider: 'a', model: 'chat', effort: 'low' })
+})
+test('a stored full-follow choice overrides a global effort and survives a reload', async () => {
+  const { mkdirSync, mkdtempSync, readdirSync, readFileSync } = await import('node:fs')
+  mkdirSync('.sandbox', { recursive: true })
+  const dir = mkdtempSync('.sandbox/follow-')
+  const { agent, host } = fixture()
+  const service = new Controller(host, new Store(dir))
+  await service.saveSettings(agent, 'global', { route: null, followEffort: 'high' })
+  assert.equal((await service.preview(agent)).route.effort, 'high')
+  await service.saveSettings(agent, 'session', { route: null, followEffort: null })
+  const file = readdirSync(dir).find(name => name.startsWith('session-'))
+  assert.deepEqual(JSON.parse(readFileSync(dir + '/' + file)), { route: null })
+  const restored = new Controller(host, new Store(dir))
+  assert.equal(restored.getSettings(agent).followEffort, null)
+  assert.equal((await restored.preview(agent)).route.effort, 'low')
+  await restored.saveSettings(agent, 'session', null)
+  assert.equal((await restored.preview(agent)).route.effort, 'high')
+})
+test('a previous adapter default stays implicit while a provider switch is pending', async () => {
+  const { agent, host, s, requests } = fixture()
+  const header = { config: agent.model.current(), adapterDefaults: { reasoningEffort: true } }
+  s.append('request/header', { header, reason: 'initial' })
+  agent.model.current = () => ({ provider: 'b', model: 'target', reasoningEffort: 'high' })
+  const service = new Controller(host, new Store())
+  assert.deepEqual((await service.preview(agent)).route, { provider: 'a', model: 'chat' })
+  assert.equal(requests.length, 0)
 })
 test('preset replacement is idempotent and leaves third party rows intact', () => {
   const row = { id: 'custom', name: 'customPlugin', config: { foo: 12 } }

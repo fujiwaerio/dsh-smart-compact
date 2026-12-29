@@ -19,6 +19,16 @@ async function* finish(text) {
   yield { type: 'block-end', index: 0, block: { type: 'text', text } }
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
+test('a persistent 504 stops after one retry and one smaller probe per worker', async () => {
+  const lengths = []
+  const request = args(async function* (q) {
+    lengths.push(q.messages[0].content[0].text.length)
+    yield { type: 'finish', reason: { kind: 'error', failure: { status: 504, message: 'Gateway Timeout' } } }
+  })
+  await assert.rejects(summarize(request), /超时/)
+  assert(lengths.length <= 3 * request.settings.concurrency)
+  assert(lengths.some(n => n < lengths[0]))
+})
 test('simultaneous 429s cool all workers and each retry runs alone', async () => {
   let calls = 0,
     running = 0,

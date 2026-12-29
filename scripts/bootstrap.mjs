@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { locate, plugin } from '../bin/host.mjs'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
-const cli = locate()
+const cli = locate(undefined, true)
 for (const name of Object.keys(plugin.devDependencies)) {
   if (!existsSync(join('node_modules', name, 'package.json')))
     throw Error('Missing ' + name + '. Run npm ci first.')

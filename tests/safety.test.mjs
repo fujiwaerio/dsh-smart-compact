@@ -65,7 +65,7 @@ test('continuous 504 retries are bounded and adapter credentials never escape', 
     ),
     e => e.issue === 'timeout' && !e.message.includes('sk-'),
   )
-  assert.ok(n <= 8)
+  assert.equal(n, 3)
 })
 test('a second split on 504 keeps the tool reference on both smaller requests', async () => {
   const messages = [
@@ -160,6 +160,16 @@ test('history redaction skips SDK, private reasoning, unknown content and common
   assert.equal(plan.sdkSkipped, 1)
   assert.doesNotMatch(plan.parts.join(''), /secret|HEAVY-SDK|UNKNOWN|HIDDEN|abcdefgh/i)
   assert.match(plan.parts.join(''), /42/)
+})
+test('packing oversized groups preserves Unicode, order and all bytes under the segment limit', async () => {
+  const { estimate } = await import('../lib/core.js')
+  const text = '有序😀abc '.repeat(3200)
+  const input = [{ role: 'user', content: [{ type: 'text', text }] }]
+  const plan = makePlan(input, config, { context: { contextWindow: 8192 } })
+  assert(plan.parts.length > 1)
+  assert(plan.parts.every(p => estimate(p) <= plan.budget && p.isWellFormed()))
+  const rebuilt = plan.parts.join('').replace(/\[fragment \d+\/\d+ \]\n/g, '')
+  assert.equal(rebuilt, '[user user] ' + text)
 })
 test('large tool results carry a reference on every fragment; no private notes', () => {
   const messages = [

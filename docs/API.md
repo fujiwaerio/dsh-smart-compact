@@ -35,6 +35,10 @@ export async function inspectBeforeCompaction(ctx: Context, agent: Agent, signal
 
 ## 接入方式
 
+`route: null` 每次读取会话当前模型，`followEffort: null` 同时继承会话明确选择的思考强度。可将 `followEffort` 设为模型声明的档位或 `"default"`。独立目标则用 `route: { provider, model, effort? }`，省略 effort 使用该模型默认。路由与强度作为一组逐层覆盖。旧配置的 `route: null` 仍表示完整跟随。切换服务商但尚未成功发送新请求时，默认用原服务商摘要，按新模型的窗口规划。
+
+成功压缩的 `last.usage` 可选。`samples` 统计报告用量的流数，每个流取最后一份用量，含合并和重试。`inputTokens` 为未缓存输入，`outputTokens` 为输出。`cacheReadTokens` 和 `cacheWriteTokens` 仅在所有样本都报告相应字段时分别合计。没有样本时省略整个 usage。若 samples 小于 calls，只能解释有样本的部分。单次流在提供商内部可能再次发送。
+
 - Web 中，在 agent-preset-registry 启动前安装 Cordis 的 loader/patch-context 监听器。仅在隔离 compaction 的组中替换已声明的原生引擎和配套命令。预设树已经复制了定义，不改写磁盘上的预设。动态注册的 ops-ptc 经过同一入口。
 - Headless、ACP、SDK 和 SDK Minimal 使用宿主级 compaction。通过配置层停用原生默认实现，安装 SmartEngine 和命令。SDK Minimal 原本没有 commands 服务，适配层会挂载 DSH 自带的命令注册表。
 - 命令行传输适配单独维护在 bin/transports.mjs。安装时核验宿主编译产物哈希，把入口复制到插件目录并进行限定位置的文本替换。通过 Cordis 读取原入口的最终配置，保留用户的模型、工作区、启动参数和协议初始化。Headless 支持普通和 JSON 输出。ACP 使用标准通知。SDK 通过内置命令身份识别参数。

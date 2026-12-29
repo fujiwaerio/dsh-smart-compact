@@ -38,6 +38,8 @@ for (const goal of [850000, 950000]) {
     const preview = await api.preview(agent, opts)
     assert(preview.parts > 10)
     const result = await api.compact(agent, opts)
+    // Near-budget messages should not cost two mostly empty calls each.
+    assert(result.calls <= (goal === 850000 ? 30 : 34))
     assert.equal(result.before, goal)
     assert.equal(result.target, 200000)
     assert(result.met && result.after > 0)

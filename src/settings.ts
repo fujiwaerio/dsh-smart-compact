@@ -6,6 +6,8 @@ export interface Route {
 }
 export interface Settings {
   route: Route | null
+  /** Only for route:null. null follows the session, 'default' leaves the adapter in charge. */
+  followEffort: string | null
   target: number
   keepRecent: boolean
   trimSdk: boolean
@@ -25,6 +27,7 @@ export interface Settings {
 export type Overrides = Partial<Settings>
 export const defaults: Readonly<Settings> = Object.freeze({
   route: null,
+  followEffort: null,
   target: 20,
   keepRecent: true,
   trimSdk: true,
@@ -75,6 +78,8 @@ export function validate(input: unknown): Overrides {
         model: token(r.model, 'model'),
         ...(r.effort === undefined ? {} : { effort: token(r.effort, 'effort') }),
       }
+    } else if (key === 'followEffort') {
+      out.followEffort = value === null ? null : token(value, 'followEffort')
     } else if (Object.hasOwn(limits, key)) {
       const [lo, hi] = limits[key as keyof typeof limits]
       if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < lo || value > hi)
@@ -89,15 +94,22 @@ export function validate(input: unknown): Overrides {
 }
 export function mergeOverrides(base: Overrides, next: Overrides): Overrides {
   const layer = validate(next)
+  // Treat the route and its effort as one choice between layers. In particular,
+  // a legacy {route:null} must still restore full session inheritance.
+  if (layer.followEffort !== undefined) layer.route ??= null
+  if (layer.route && layer.followEffort) throw Error('固定模型的强度请使用 route.effort')
   if (layer.allowCrossProvider && !layer.route)
     throw Error('跨服务商授权需要在同一次操作中指定目标服务商和模型')
   // Consent travels with the selected destination. A later route may only
   // inherit it when the provider is unchanged.
   const different = layer.route !== undefined && layer.route?.provider !== base.route?.provider
-  return { ...base, ...(different ? { allowCrossProvider: false } : {}), ...layer }
+  const merged = { ...base, ...(different ? { allowCrossProvider: false } : {}), ...layer }
+  // Omit this new field on disk unless the user opted into it.
+  if (layer.route !== undefined && !layer.followEffort) delete merged.followEffort
+  return merged
 }
 export function settings(...layers: Overrides[]): Settings {
-  const s = layers.reduce<Overrides>(mergeOverrides, defaults) as Settings
+  const s = { ...defaults, ...layers.reduce<Overrides>(mergeOverrides, {}) }
   if (!(s.target < s.warn && s.warn < s.trigger && s.trigger < s.urgent && s.urgent < s.critical))
     throw Error('需要满足 target < warn < trigger < urgent < critical')
   return s

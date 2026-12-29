@@ -34,12 +34,22 @@ test('install all, preserve unrelated settings, repeat and uninstall exactly', (
   for (const name of ['web', 'headless', 'sdk', 'sdk-minimal', 'acp']) {
     const file = join(home, 'profiles', name, 'node_modules/dsh-smart-compact/package.json')
     const data = JSON.parse(readFileSync(file))
+    assert.equal(data.engines.dsh, JSON.parse(readFileSync('lib/host.json')).version)
     assert.equal(data.dsh.bundle.patch.length, name === 'web' ? 2 : name === 'sdk-minimal' ? 3 : 4)
   }
   call(home, 'uninstall', '--profile', 'all')
   assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), manifest)
   assert.equal(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8'), patch)
   assert(!existsSync(join(dir, 'node_modules/dsh-smart-compact')))
+})
+test('a build for the other DSH host is rejected before profile writes', async () => {
+  const home = tmp()
+  const version =
+    JSON.parse(readFileSync('lib/host.json')).version === '0.3.0-rc.4' ? '0.4.0-rc.1' : '0.3.0-rc.4'
+  writeFileSync(join(home, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version }))
+  const { locate } = await import('../bin/host.mjs')
+  assert.throws(() => locate(home), /需要 @deepseek-ai\/dsh/)
+  assert(!existsSync(join(home, 'profiles')))
 })
 test('uninstall retains later edits, detects conflicting files and rejects traversal', () => {
   const home = tmp()

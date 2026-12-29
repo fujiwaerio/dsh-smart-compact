@@ -1,6 +1,17 @@
 # 开发与验证
 
-基线为 Windows、Node.js 24 和完整的 `@deepseek-ai/dsh@0.3.0-rc.4` 安装。构建会引用该版本的原生事务、持久化和回放源码。跨版本移植需要重新核对这些内部接口。构建工具由 `package-lock.json` 固定，宿主依赖按基线绑定。
+Windows x64 与 Node.js 24.22.3 以上的 24.x。每个构建目录对应一个完整的 `@deepseek-ai/dsh` 安装，版本为 `0.3.0-rc.4` 或 `0.4.0-rc.1`。构建使用对应的原生事务、持久化和回放源码，并选择该宿主的错误回调。切换基线时使用独立工作目录。0.3.0-rc.4 直接使用官方 OPS。0.4.0-rc.1 请使用只有 DSH 的安装前缀，在构建前准备独立的 OPS 兼容包。
+
+~~~powershell
+$ops = Join-Path $env:TEMP ('ops-compat-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $ops | Out-Null
+npm pack dsh-ops@0.5.11 --ignore-scripts --pack-destination $ops
+node scripts/build-ops.mjs "$ops/dsh-ops-0.5.11.tgz" $ops
+tar -xzf "$ops/dsh-ops-0.5.11-dsh-0.4.0-rc.1.tgz" -C $ops
+$env:DSH_OPS_ROOT = "$ops/package"
+~~~
+
+脚本验证官方 npm 归档的固定 SHA-512，只生成单独的兼容包。压缩插件没有捆绑 OPS。测试进程需能在 Windows 临时目录创建 DSH 原生 PTC 沙箱。验收报告中 Web loop 的 `opsReads` 应为 2。
 
 ## 从干净目录构建
 

@@ -79,6 +79,14 @@ test('only a protected user request remains, so an overflow cannot justify a rep
   assert.equal(requests.length, 0)
   assert.deepEqual(isolated.surface.nodes, [msg.seq])
 })
+test('oversized pending input stops before paying for a useless summary', async () => {
+  const { api, agent, s, signal, requests } = create()
+  const before = s.seq
+  const pending = { role: 'user', content: [{ type: 'text', text: 'input '.repeat(120000) }] }
+  await assert.rejects(api.preStep(agent, agent.model.current(), [pending], signal), /未调用摘要模型/)
+  assert.equal(requests.length, 0)
+  assert.equal(s.seq, before)
+})
 test('thresholds include pending input and output reserve; a stale status never blocks a new turn', async () => {
   const { api, agent, s, requests, signal, host } = create()
   const message = n => ({

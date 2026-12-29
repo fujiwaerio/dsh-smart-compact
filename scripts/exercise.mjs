@@ -30,9 +30,14 @@ class Local extends LlmAdapter {
   async *stream(q) {
     if (isAgentLoopRequest(q)) {
       this.main.push(q)
-      const problem = this.queue.shift()
-      if (problem) {
-        yield { type: 'finish', reason: { kind: 'error', failure: problem } }
+      const response = this.queue.shift()
+      if (response?.type === 'tool-call') {
+        yield { type: 'block-end', index: 0, block: response }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
+      if (response) {
+        yield { type: 'finish', reason: { kind: 'error', failure: response } }
         return
       }
       yield { type: 'block-end', index: 0, block: { type: 'text', text: '模拟完成。' } }
@@ -53,6 +58,7 @@ class Local extends LlmAdapter {
       return
     }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '已完成离线验证，等待下一步。' } }
+    yield { type: 'usage', usage: { inputTokens: 27, outputTokens: 5, cacheReadTokens: 7 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
@@ -84,7 +90,7 @@ export async function exercise(ctx, { profile, enabled, gui, dir, root, mode }) 
     const api = ctx.smartCompact
     if (mode === 'loop') {
       const { runLoop } = await import('./loop.mjs')
-      return await runLoop({ agent, adapter, api, ctx, profile })
+      return await runLoop({ agent, adapter, api, profile, preset })
     }
     const command = async line => {
       const r = commands
@@ -133,6 +139,9 @@ export async function exercise(ctx, { profile, enabled, gui, dir, root, mode }) 
       ),
     )
     assert.equal(after.last.calls, adapter.calls.length)
+    assert.equal(after.last.usage.samples, adapter.calls.length)
+    assert.equal(after.last.usage.cacheReadTokens, adapter.calls.length * 7)
+    assert.equal(after.last.usage.cacheWriteTokens, undefined)
     await command('/compact --status')
     console.error(
       '[exercise]',
