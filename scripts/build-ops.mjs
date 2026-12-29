@@ -1,5 +1,5 @@
 // Build a separate local OPS archive. Never edit an installed profile or exempt a version.
-import { execFileSync } from 'node:child_process'
+import { create, extract } from 'tar'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -15,7 +15,8 @@ if (createHash('sha512').update(bytes).digest('base64') !== integrity)
 using staging = mkdtempDisposableSync(join(tmpdir(), 'dsh-ops-build-'))
 const tmp = staging.path
 const root = join(tmp, 'package')
-execFileSync('tar', ['-xzf', '-', '-C', tmp], { input: bytes, windowsHide: true })
+// The Windows system tar can reject UTF-8 filenames on English runners.
+await extract({ input: bytes, cwd: tmp, strict: true })
 const host = '0.4.0-rc.1'
 // The native worker verifies the original package version and binary digest
 // against its provenance receipt. Keep all three intact.
@@ -35,5 +36,5 @@ if (source.match(access)?.length !== 12) throw Error('Unexpected OPS tools adapt
 writeFileSync(file, source.replace(access, 'candidate$1.getRegistration'))
 const output = resolve(destination, 'dsh-ops-' + m.version + '-dsh-' + host + '.tgz')
 mkdirSync(resolve(destination), { recursive: true })
-execFileSync('tar', ['-czf', output, '-C', tmp, 'package'], { windowsHide: true })
+await create({ file: output, cwd: tmp, gzip: true, portable: true }, ['package'])
 console.log(output)

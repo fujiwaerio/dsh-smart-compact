@@ -76,8 +76,9 @@ jobs:
           node scripts/build-ops.mjs "$env:RUNNER_TEMP/dsh-ops-0.5.11.tgz" $out
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $archive = "$out/dsh-ops-0.5.11-dsh-$env:DSH_VERSION.tgz"
-          tar -xzf $archive -C $out
+          node -e "require('tar').extractSync({file:process.argv[1], cwd:process.argv[2], strict:true})" $archive $out
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath "$out/package/docs/常见问题.md")) { throw 'Missing UTF-8 OPS documentation' }
           "DSH_OPS_ROOT=$out/package" >> $env:GITHUB_ENV
           "OPS_ARCHIVE=$archive" >> $env:GITHUB_ENV
       - run: npm run bootstrap

@@ -2,12 +2,14 @@
 
 Windows x64 与 Node.js 24.22.3 以上的 24.x。每个构建目录对应一个完整的 `@deepseek-ai/dsh` 安装，版本为 `0.3.0-rc.4` 或 `0.4.0-rc.1`。构建使用对应的原生事务、持久化和回放源码，并选择该宿主的错误回调。切换基线时使用独立工作目录。0.3.0-rc.4 直接使用官方 OPS。0.4.0-rc.1 请使用只有 DSH 的安装前缀，在构建前准备独立的 OPS 兼容包。
 
+先在仓库根目录运行 `npm ci` 安装构建依赖。下面的步骤仅用于 0.4.0-rc.1 的 OPS 验收。打包和解包都使用项目锁定的 Node.js tar 库，以保留中文文件名。
+
 ~~~powershell
 $ops = Join-Path $env:TEMP ('ops-compat-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $ops | Out-Null
 npm pack dsh-ops@0.5.11 --ignore-scripts --pack-destination $ops
 node scripts/build-ops.mjs "$ops/dsh-ops-0.5.11.tgz" $ops
-tar -xzf "$ops/dsh-ops-0.5.11-dsh-0.4.0-rc.1.tgz" -C $ops
+node -e "require('tar').extractSync({file:process.argv[1], cwd:process.argv[2], strict:true})" "$ops/dsh-ops-0.5.11-dsh-0.4.0-rc.1.tgz" $ops
 $env:DSH_OPS_ROOT = "$ops/package"
 ~~~
 
@@ -16,7 +18,6 @@ $env:DSH_OPS_ROOT = "$ops/package"
 ## 从干净目录构建
 
 ~~~powershell
-npm ci
 npm run bootstrap
 npm run check
 npm run build
