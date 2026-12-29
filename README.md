@@ -123,6 +123,10 @@ node $tool status --profile $profiles
 
 卸载会核验插件文件归属和内容。未改动的原清单逐字节还原，原先没有清单且由安装器新建的文件会在内容未改变时移除。后续加入的其他依赖保留。卸载保留已提交的原生检查点、偏好设置和会话。离线写回的撤销步骤见[离线救援](docs/OFFLINE.md)。
 
+## 社区
+
+本项目认可并支持 [LINUX DO 社区](https://linux.do/)。
+
 ## 许可
 
 本版本自有代码按 [MITNC-1.0](LICENSE) 提供源码，包含对特定主体的使用与再分发限制。许可原文见 [The Shop 的 1.0 版本](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)。发布时请保留 [NOTICE.md](NOTICE.md) 中的第三方 MIT 许可。
