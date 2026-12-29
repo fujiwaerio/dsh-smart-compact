@@ -233,7 +233,9 @@ await Promise.all(
       try {
         await job()
       } catch (e) {
-        console.error('acceptance failed', String(e.message).slice(0, 850))
+        // Keep the failing assertion instead of truncating inside the preset list.
+        const detail = String(e.stderr || e.message).replace(/token=[^&\s]+/gi, 'token=hidden')
+        console.error('acceptance failed', e.cmd || '', detail.slice(-2600))
         errors.push(e)
       }
     }

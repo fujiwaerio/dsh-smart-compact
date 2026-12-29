@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 export async function runLoop({ agent, adapter, api, profile, preset }) {
   const s = agent.session
   let turns = 0
-  const send = async (text, queue = []) => {
+  const send = async (text, queue = [], timeoutMs = 12000) => {
     turns++
     adapter.queue = queue.slice()
     const i = adapter.main.length,
@@ -15,9 +15,9 @@ export async function runLoop({ agent, adapter, api, profile, preset }) {
     try {
       await Promise.race([
         agent.whenIdle(),
-        delay(12000, null, { signal: controller.signal }).then(() => {
+        delay(timeoutMs, null, { signal: controller.signal }).then(() => {
           agent.cancel()
-          throw Error('loop timeout')
+          throw Error(`${profile} turn ${turns} timed out after ${timeoutMs} ms`)
         }),
       ])
     } finally {
@@ -47,23 +47,29 @@ export async function runLoop({ agent, adapter, api, profile, preset }) {
   // PTC runtime and OPS worker against the throwaway profile's own overlay.
   let opsReads = 0
   const checkOps = async () => {
+    // A cold native PTC worker starts its own sandbox on a shared Windows runner.
+    const workerTimeoutMs = 30000
     const prompt = adapter.main.at(-1).messages.filter(m => m.role === 'system')
     assert(
       JSON.stringify(prompt).includes('ops_inspect_local_file'),
       'OPS file reader missing from model SDK',
     )
     const id = 'ops-read-' + turns
-    const probe = await send('只读检查本地测试配置', [
-      {
-        type: 'tool-call',
-        id,
-        name: 'run_code',
-        arguments: JSON.stringify({
-          description: 'Read two lines of the isolated test overlay',
-          code: 'inspect(await tools.ops_inspect_local_file({ path: "smoke.yml", limit: 2 }))',
-        }),
-      },
-    ])
+    const probe = await send(
+      '只读检查本地测试配置',
+      [
+        {
+          type: 'tool-call',
+          id,
+          name: 'run_code',
+          arguments: JSON.stringify({
+            description: 'Read two lines of the isolated test overlay',
+            code: 'inspect(await tools.ops_inspect_local_file({ path: "smoke.yml", limit: 2 }))',
+          }),
+        },
+      ],
+      workerTimeoutMs,
+    )
     assert.equal(probe.main, 2)
     assert(probe.events.includes('tool/result'))
     const reply = adapter.main.at(-1).messages.find(m => m.role === 'tool' && m.toolCallId === id)
